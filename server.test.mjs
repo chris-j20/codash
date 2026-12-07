@@ -101,6 +101,75 @@ test('the Tailnet route requires the matching identity and write origin', async 
   assert.equal((await write(origin)).status, 201);
 });
 
+test('uses Projects Hub state and forwards only the current action for a mapped project', async context => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'codash-projects-hub-test-'));
+  context.after(() => rm(dataDir, { recursive: true, force: true }));
+  const id = 'a98950f8-3c84-4080-8f36-21767484c7eb';
+  const unmapped = 'a98950f8-3c84-4080-8f36-21767484c7ec';
+  let state = 'stopped';
+  let hubAvailable = true;
+  let startAllowed = true;
+  let sawStatus = 0;
+  const forwarded = [];
+  const manager = await listen(createServer((req, res) => {
+    if (req.url === '/health') return res.writeHead(503).end('Unhealthy service');
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/status/local') {
+      sawStatus++;
+      if (!hubAvailable) return res.writeHead(503).end('{}');
+      return res.end(JSON.stringify({ projects: [{
+        id: 'example-service', state,
+        controls: { start: startAllowed, stop: state === 'running' },
+        services: [{ managed: state === 'running' }],
+      }] }));
+    }
+    const action = /^\/api\/projects\/example-service\/(start|stop)$/.exec(req.url)?.[1];
+    if (req.method !== 'POST' || !action) return res.writeHead(404).end('{}');
+    forwarded.push(action);
+    state = action === 'start' ? 'running' : 'stopped';
+    return res.end('{"ok":true}');
+  }), context);
+  const localUrl = manager + '/health';
+  await writeFile(join(dataDir, 'projects.json'), JSON.stringify([
+    { id, name: 'Mapped project', localUrl },
+    { id: unmapped, name: 'Unmapped project', localUrl },
+  ]));
+  await writeFile(join(dataDir, 'projects-hub.json'), JSON.stringify({
+    port: Number(new URL(manager).port), projects: { [id]: 'example-service' },
+  }));
+  const dashboard = await listen(await createCodash(dataDir), context);
+  const endpoint = dashboard + '/api/projects';
+  const post = (project, action, origin = dashboard) => fetch(`${endpoint}/${project}/${action}`, {
+    method: 'POST', headers: { origin },
+  });
+  const projects = async () => (await (await fetch(endpoint)).json()).projects;
+
+  assert.deepEqual((await projects()).map(project => project.control), ['start', null]);
+  assert.equal(sawStatus, 1);
+  assert.equal((await post(id, 'start', manager)).status, 403);
+  assert.equal((await post(unmapped, 'start')).status, 409);
+  assert.equal((await post(id, 'stop')).status, 409);
+  assert.deepEqual(forwarded, []);
+
+  assert.equal((await post(id, 'start')).status, 200);
+  assert.equal((await projects())[0].control, 'stop');
+  startAllowed = false;
+  assert.equal((await projects())[0].control, null);
+  assert.equal((await post(id, 'stop')).status, 409);
+  startAllowed = true;
+  assert.equal((await post(id, 'stop')).status, 200);
+  assert.equal((await projects())[0].control, 'start');
+  assert.deepEqual(forwarded, ['start', 'stop']);
+
+  hubAvailable = false;
+  assert.equal((await projects())[0].controlNote, 'Projects Hub is currently unavailable.');
+  assert.equal((await post(id, 'start')).status, 503);
+  hubAvailable = true;
+  assert.equal((await post(id, 'archive')).status, 200);
+  assert.equal((await post(id, 'start')).status, 409);
+  assert.deepEqual(forwarded, ['start', 'stop']);
+});
+
 test('uses declared favicons and persists a validated project order', async context => {
   const dataDir = await mkdtemp(join(tmpdir(), 'codash-test-'));
   context.after(() => rm(dataDir, { recursive: true, force: true }));

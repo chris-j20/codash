@@ -105,6 +105,25 @@ Restart Codash, then select the agent in the project's additional settings.
 Codash will offer Start when the agent is unloaded and the monitored endpoint
 is offline. Stop is available when the agent is loaded.
 
+### Projects Hub services
+
+If Projects Hub already manages your services, add `projects-hub.json` to the
+Codash data directory and restart Codash.
+
+```json
+{
+  "port": 5179,
+  "projects": {
+    "a98950f8-3c84-4080-8f36-21767484c7eb": "example-service"
+  }
+}
+```
+
+Use the Codash project ID from `/api/projects` as the key and the Projects Hub
+project ID from `/api/status/local` as the value. The port must belong to a Projects
+Hub instance on this Mac. The project menu shows the action available in Projects
+Hub. A repository script or LaunchAgent selected in Codash takes precedence.
+
 ## Local state
 
 The web service listens only on `127.0.0.1`. Project data and the optional

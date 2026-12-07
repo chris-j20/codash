@@ -96,6 +96,7 @@ function controlLabel(project) {
 
 function controlTitle(project) {
   if (project.control) return `${controlLabel(project)} ${project.name}`;
+  if (project.controlNote) return project.controlNote;
   return project.launchAgent || project.repository?.script
     ? 'Service control is currently unavailable'
     : 'Choose a repository script or LaunchAgent in Edit to control this project';

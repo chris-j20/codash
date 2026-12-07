@@ -8,6 +8,7 @@ import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { faviconPath, loadFavicon } from './favicons.mjs';
+import { hubAction, openProjectsHub } from './projects-hub.mjs';
 import { openRepositories } from './repositories.mjs';
 
 const exec = promisify(execFile);
@@ -168,6 +169,7 @@ export async function createCodash(dataDir) {
   const registryPath = join(dataDir, 'projects.json');
   const sectionsPath = join(dataDir, 'sections.json');
   const agents = await readAgents(join(dataDir, 'launch-agents.json'));
+  const projectsHub = openProjectsHub(await readJSON(join(dataDir, 'projects-hub.json'), null));
   const repositories = await openRepositories(dataDir);
   const tailnet = await readJSON(join(dataDir, 'tailnet.json'), null);
   let tailnetHost;
@@ -244,7 +246,21 @@ export async function createCodash(dataDir) {
     return agents.get(project.launchAgent) || repositories.agent(project);
   }
 
-  async function describe(project) {
+  function hubProjectId(project) {
+    if (project.launchAgent || project.repository?.script) return;
+    return projectsHub?.ids.get(project.id);
+  }
+
+  async function describe(project, hubStatus) {
+    const hubId = hubProjectId(project);
+    if (hubId) {
+      const [health, status] = await Promise.all([checkHealth(project), hubStatus]);
+      const control = hubAction(status?.get(hubId));
+      const controlNote = control ? undefined : status
+        ? 'Projects Hub has no action available for this project.'
+        : 'Projects Hub is currently unavailable.';
+      return { ...project, faviconPath: faviconPath(project), health, control, controlNote };
+    }
     const agent = serviceAgent(project);
     const [health, loaded] = await Promise.all([checkHealth(project), agentLoaded(domain, agent)]);
     const control = loaded === null ? null : loaded ? 'stop' : health.state === 'offline' ? 'start' : null;
@@ -264,9 +280,10 @@ export async function createCodash(dataDir) {
         return unsectioned;
       }).sort((a, b) => rank(a) - rank(b));
       const active = grouped.filter(project => !project.archived);
+      const hubStatus = active.some(hubProjectId) ? projectsHub.status() : null;
       const checked = [];
       for (let index = 0; index < active.length; index += 16) {
-        checked.push(...await Promise.all(active.slice(index, index + 16).map(describe)));
+        checked.push(...await Promise.all(active.slice(index, index + 16).map(project => describe(project, hubStatus))));
       }
       const archivedProjects = grouped.filter(project => project.archived)
         .map(project => ({ ...project, faviconPath: faviconPath(project) }));
@@ -310,6 +327,22 @@ export async function createCodash(dataDir) {
   async function control(id, action) {
     const project = find(id);
     if (project.archived) throw new RequestError(409, 'Restore this project before controlling it.');
+    const hubId = hubProjectId(project);
+    if (hubId) {
+      const status = await projectsHub.status();
+      if (!status) throw new RequestError(503, 'Projects Hub is currently unavailable.');
+      if (hubAction(status.get(hubId)) !== action) {
+        throw new RequestError(409, `Projects Hub cannot ${action} this service in its current state. Refresh to see the available action.`);
+      }
+      try {
+        if (!await projectsHub.control(hubId, action)) {
+          throw new RequestError(502, 'Projects Hub did not confirm the request. Check its service status before trying again.');
+        }
+      } finally {
+        pendingStatus = undefined;
+      }
+      return;
+    }
     const agent = serviceAgent(project);
     if (!agent) throw new RequestError(409, 'Choose a repository script or a configured LaunchAgent to control this project.');
     const loaded = await agentLoaded(domain, agent);
