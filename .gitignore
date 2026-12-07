@@ -1,0 +1,10 @@
+/dist/
+/output/
+/.playwright-cli/
+/.DS_Store
+/projects.json
+/sections.json
+/repositories.json
+/launch-agents.json
+/tailnet.json
+/repository-agents/

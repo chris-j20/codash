@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Codash",
+  "short_name": "Codash",
+  "description": "A dashboard for project health and quick access to local and Tailnet services.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#20201f",
+  "background_color": "#20201f",
+  "icons": [
+    { "src": "/icons/codash-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/codash-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/codash-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
